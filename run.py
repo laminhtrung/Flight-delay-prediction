@@ -3,6 +3,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.compose import ColumnTransformer
+import os
 
 data_path = "/root/trunglm8/BA_midterm_capstone/data/delayed_2024.csv"
 df = pd.read_csv(data_path)
@@ -13,16 +14,6 @@ df['hour_of_day'] = df['hour_of_day'].clip(upper=23)
 
 # Keep delay by minutes for calculate MAE minutes
 df['dep_delay_minutes'] = df['dep_delay'].clip(lower=0)
-
-'''def delays(row):
-    delay = row['dep_delay']
-    if delay < 15:
-        return 0
-    else:
-        return 1
-
-df['delay'] = df.apply(delays, axis=1)
-df = df.drop(columns='dep_delay')'''
 
 df['delay'] = (df['dep_delay'] >= 15).astype(int)
 df = df.drop(columns='dep_delay')
@@ -75,7 +66,7 @@ y_cls = df['delay']
 y_reg = df['dep_delay_minutes']
 
 X_train, X_test, y_train, y_test, y_train_reg, y_test_reg = train_test_split(
-    X, y_cls, y_reg, test_size=0.2, random_state=64,stratify= y_cls
+    X, y_cls, y_reg, test_size=0.2, random_state=64, stratify=y_cls
 )
 
 ### Aggregate features ###
@@ -123,6 +114,9 @@ columns_to_scale = [
     'dep_congestion', 'arr_congestion', 'system_congestion'
 ]
 
+from sklearn.preprocessing import StandardScaler
+from sklearn.compose import ColumnTransformer
+
 preprocessor = ColumnTransformer(
     transformers=[
         ('scale', StandardScaler(), columns_to_scale),
@@ -137,7 +131,7 @@ X_train_processed = preprocessor.transform(X_train)
 X_test_processed  = preprocessor.transform(X_test)
 
 X_train_processed = pd.DataFrame(
-    X_train_processed, 
+    X_train_processed,
     columns=columns_to_scale + passthrough
 )
 print(X_train_processed.head())
@@ -150,98 +144,92 @@ X_test.to_csv(test_path, index=False)
 
 # --------------------------------------------- BASELINE ----------------------------------------------#
 
-##################### CLASSIFICATION #######################
+##################### CLASSIFICATION (RandomForest) #######################
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, confusion_matrix, classification_report, recall_score, precision_score, f1_score
-import numpy as np
+from sklearn.metrics import (
+    accuracy_score, confusion_matrix, classification_report,
+    recall_score, precision_score, f1_score
+)
 
 n_trees_cls = 100
-clf_model = RandomForestClassifier(
+rf_clf_model = RandomForestClassifier(
     n_estimators=n_trees_cls,
     random_state=64,
-    n_jobs=-1,
+    n_jobs= -1,
     class_weight={0:1, 1:6},   # Tăng trọng số class 1 để nâng Recall
     verbose=1
 )
 
 print("[i] Training RandomForestClassifier...")
-clf_model.fit(X_train_processed, y_train)
+rf_clf_model.fit(X_train_processed, y_train)
 
-# Lấy xác suất dự đoán class 1 (delay)
-y_proba = clf_model.predict_proba(X_test_processed)[:, 1]
+# Xác suất dự đoán class 1 (delay) của RF
+rf_y_proba = rf_clf_model.predict_proba(X_test_processed)[:, 1]
 
-# Duyệt nhiều ngưỡng threshold để tìm Recall tốt nhất
-thresholds = np.arange(0.20, 0.51, 0.05)  # từ 0.20 đến 0.50
-results = []
+# Duyệt nhiều ngưỡng threshold để tìm F1 tốt nhất
+thresholds = np.arange(0.20, 0.51, 0.05)
+rf_results = []
 
-print("\n================= THRESHOLD SCAN =================")
+print("\n================= THRESHOLD SCAN (RandomForest) =================")
 for thr in thresholds:
-    y_pred_thr = (y_proba >= thr).astype(int)
+    y_pred_thr = (rf_y_proba >= thr).astype(int)
     rec = recall_score(y_test, y_pred_thr)
     pre = precision_score(y_test, y_pred_thr)
     f1  = f1_score(y_test, y_pred_thr)
-    results.append({"Threshold": thr, "Recall": rec, "Precision": pre, "F1": f1})
+    rf_results.append({"Threshold": thr, "Recall": rec, "Precision": pre, "F1": f1})
     print(f"Threshold={thr:.2f} | Recall={rec:.3f} | Precision={pre:.3f} | F1={f1:.3f}")
 
-# Tạo bảng kết quả
-df_results = pd.DataFrame(results)
-print("\n=== BẢNG KẾT QUẢ THEO TỪNG NGƯỠNG ===")
-print(df_results.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+rf_scan_df = pd.DataFrame(rf_results)
+print("\n=== BẢNG KẾT QUẢ THEO TỪNG NGƯỠNG (RandomForest) ===")
+print(rf_scan_df.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
 
-# Chọn threshold có F1 cao nhất
-best = df_results.loc[df_results["F1"].idxmax()]
-best_thr = best["Threshold"]
-best_rec = best["Recall"]
-best_pre = best["Precision"]
-best_f1  = best["F1"]
+best_rf = rf_scan_df.loc[rf_scan_df["F1"].idxmax()]
+best_thr = best_rf["Threshold"]
+best_rec = best_rf["Recall"]
+best_pre = best_rf["Precision"]
+best_f1  = best_rf["F1"]
 
-print("\n================= BEST THRESHOLD =================")
+print("\n================= BEST THRESHOLD (RandomForest) =================")
 print(f"✅ Best threshold = {best_thr:.2f}")
 print(f"Recall = {best_rec:.3f}, Precision = {best_pre:.3f}, F1 = {best_f1:.3f}")
 
-# Dự đoán với ngưỡng tốt nhất
-y_pred_best = (y_proba >= best_thr).astype(int)
-cm = confusion_matrix(y_test, y_pred_best)
+y_pred_best = (rf_y_proba >= best_thr).astype(int)
+rf_cm = confusion_matrix(y_test, y_pred_best)
 
-print("\nConfusion Matrix (threshold={:.2f}):".format(best_thr))
-print(cm)
-print("\nClassification Report:")
+print("\nConfusion Matrix (RandomForest, threshold={:.2f}):".format(best_thr))
+print(rf_cm)
+print("\nClassification Report (RandomForest):")
 print(classification_report(y_test, y_pred_best, digits=3))
 
 
-##################### REGRESSION (MAE minutes) #######################
+##################### REGRESSION (RandomForest, MAE minutes) #######################
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error
 
 n_trees_reg = 100
-reg_model = RandomForestRegressor(
+rf_reg_model = RandomForestRegressor(
     n_estimators=n_trees_reg,
     random_state=64,
-    n_jobs = -1,
-    verbose=1   # log nhẹ
-    # gợi ý thêm nếu RAM chật: n_jobs=2, max_depth=20, min_samples_leaf=5, max_samples=0.5
+    n_jobs=-1,
+    verbose=1
 )
 
 print("[i] Training RandomForestRegressor...")
-reg_model.fit(X_train_processed, y_train_reg)
+rf_reg_model.fit(X_train_processed, y_train_reg)
 
-y_pred_minutes = reg_model.predict(X_test_processed)
-mae_minutes = mean_absolute_error(y_test_reg, y_pred_minutes)
-print("MAE (minutes):", mae_minutes)
+rf_y_pred_minutes = rf_reg_model.predict(X_test_processed)
+mae_rf_minutes = mean_absolute_error(y_test_reg, rf_y_pred_minutes)
+print("MAE (minutes) - RF:", mae_rf_minutes)
 
 
 
 # -------------------------------------------------- STRETCH -------------------------------- #
 
 # =================== LIGHTGBM (STRETCH) ===================
-import numpy as np
-from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
-    accuracy_score, precision_score, recall_score, f1_score, roc_auc_score,
-    confusion_matrix, classification_report, mean_absolute_error, r2_score
+    roc_auc_score, r2_score
 )
 
-# ---- 1) Classification: delay >= 15min ----
 try:
     from lightgbm import LGBMClassifier, early_stopping, log_evaluation
     lgbm_early = True
@@ -265,39 +253,38 @@ clf_params_gpu = dict(
     num_leaves=64, max_depth=-1, subsample=0.8, colsample_bytree=0.8,
     scale_pos_weight=scale_pos, random_state=64
 )
-clf = None
+lgbm_clf = None
 for dev_key in ['device', 'device_type', None]:
     try:
         if dev_key == 'device':
-            clf = LGBMClassifier(**clf_params_gpu, device='gpu')
+            lgbm_clf = LGBMClassifier(**clf_params_gpu, device='gpu')
         elif dev_key == 'device_type':
-            clf = LGBMClassifier(**clf_params_gpu, device_type='gpu')
+            lgbm_clf = LGBMClassifier(**clf_params_gpu, device_type='gpu')
         else:
             raise TypeError("try CPU")
         break
     except TypeError:
-        clf = None
+        lgbm_clf = None
         continue
-if clf is None:
-    clf = LGBMClassifier(**{**clf_params_gpu, 'n_estimators':1500, 'learning_rate':0.05})  # CPU
+if lgbm_clf is None:
+    lgbm_clf = LGBMClassifier(**{**clf_params_gpu, 'n_estimators':1500, 'learning_rate':0.05})  # CPU
 
 print("[i] Training LGBMClassifier (Stretch)...")
 if lgbm_early:
-    clf.fit(
+    lgbm_clf.fit(
         X_tr, y_tr,
         eval_set=[(X_val, y_val)],
         eval_metric='auc',
         callbacks=[early_stopping(stopping_rounds=100), log_evaluation(period=100)]
     )
 else:
-    # older API (hiếm gặp)
-    clf.fit(X_tr, y_tr)
+    lgbm_clf.fit(X_tr, y_tr)
 
-# predict proba on test
-y_proba = clf.predict_proba(X_test_processed)[:, 1]
+# predict proba on test (LightGBM)
+y_proba = lgbm_clf.predict_proba(X_test_processed)[:, 1]
 
-# scan thresholds to maximize Recall (you can switch to F1 if needed)
-thresholds = np.arange(0.20, 0.51, 0.05)  # 0.20, 0.25, ..., 0.50 (bao gồm 0.50)
+# scan thresholds to maximize Recall (or F1)
+thresholds = np.arange(0.20, 0.51, 0.05)
 rows = []
 for thr in thresholds:
     y_pred_thr = (y_proba >= thr).astype(int)
@@ -317,20 +304,16 @@ for thr in thresholds:
 
 scan_df = pd.DataFrame(rows).sort_values(["threshold"]).reset_index(drop=True)
 
-# In toàn bộ kết quả theo từng ngưỡng
-print("\n=== THRESHOLD SCAN (per threshold) ===")
+print("\n=== THRESHOLD SCAN (LightGBM) ===")
 print(scan_df.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
 
-# Chọn best theo F1
 best_f1_row = scan_df.iloc[scan_df['f1'].idxmax()]
 best_thr_f1 = float(best_f1_row["threshold"])
 
-# (tuỳ chọn) Chọn best theo Recall để đối chiếu
 best_rec_row = scan_df.iloc[scan_df['recall'].idxmax()]
 best_thr_rec = float(best_rec_row["threshold"])
 
-# Dự đoán với ngưỡng best theo F1
-y_pred_best = (y_proba >= best_thr_f1).astype(int)
+y_pred_best_lgbm = (y_proba >= best_thr_f1).astype(int)
 
 print("\n=== LightGBM CLASSIFICATION (Stretch) ===")
 print("AUC:", roc_auc_score(y_test, y_proba))
@@ -339,16 +322,17 @@ print(f"Best threshold by F1 = {best_thr_f1:.2f} | F1={best_f1_row['f1']:.3f} | 
 print(f"(Ref) Best threshold by Recall = {best_thr_rec:.2f} | Recall={best_rec_row['recall']:.3f} | "
       f"Precision={best_rec_row['precision']:.3f} | F1={best_rec_row['f1']:.3f}")
 
-print("Confusion Matrix (best F1):\n", confusion_matrix(y_test, y_pred_best))
-print("Classification Report (best F1):\n", classification_report(y_test, y_pred_best, digits=3))
+lgbm_cm = confusion_matrix(y_test, y_pred_best_lgbm)
+print("Confusion Matrix (LightGBM, best F1):\n", lgbm_cm)
+print("Classification Report (LightGBM, best F1):\n", classification_report(y_test, y_pred_best_lgbm, digits=3))
 
-# ---- 2) Regression: minutes of delay ----
+# ---- 2) Regression: minutes of delay (LightGBM) ----
 try:
     from lightgbm import LGBMRegressor, early_stopping, log_evaluation
-    lgbm_early = True
+    lgbm_early_reg = True
 except Exception:
     from lightgbm import LGBMRegressor
-    lgbm_early = False
+    lgbm_early_reg = False
 
 X_tr_r, X_val_r, y_tr_r, y_val_r = train_test_split(
     X_train_processed, y_train_reg, test_size=0.1, random_state=64
@@ -358,145 +342,119 @@ reg_params = dict(
     num_leaves=64, max_depth=-1, subsample=0.8, colsample_bytree=0.8,
     random_state=64
 )
-reg = None
+lgbm_reg = None
 for dev_key in ['device', 'device_type', None]:
     try:
         if dev_key == 'device':
-            reg = LGBMRegressor(**reg_params, device='gpu')
+            lgbm_reg = LGBMRegressor(**reg_params, device='gpu')
         elif dev_key == 'device_type':
-            reg = LGBMRegressor(**reg_params, device_type='gpu')
+            lgbm_reg = LGBMRegressor(**reg_params, device_type='gpu')
         else:
             raise TypeError("try CPU")
         break
     except TypeError:
-        reg = None
+        lgbm_reg = None
         continue
-if reg is None:
-    reg = LGBMRegressor(**{**reg_params, 'n_estimators':1500, 'learning_rate':0.05})  # CPU
+if lgbm_reg is None:
+    lgbm_reg = LGBMRegressor(**{**reg_params, 'n_estimators':1500, 'learning_rate':0.05})  # CPU
 
 print("[i] Training LGBMRegressor (Stretch)...")
-if lgbm_early:
-    reg.fit(
+if lgbm_early_reg:
+    lgbm_reg.fit(
         X_tr_r, y_tr_r,
         eval_set=[(X_val_r, y_val_r)],
         eval_metric='l1',  # MAE
         callbacks=[early_stopping(stopping_rounds=100), log_evaluation(period=100)]
     )
 else:
-    reg.fit(X_tr_r, y_tr_r)
+    lgbm_reg.fit(X_tr_r, y_tr_r)
 
-y_pred_minutes = reg.predict(X_test_processed)
-mae_minutes = mean_absolute_error(y_test_reg, y_pred_minutes)
+y_pred_minutes = lgbm_reg.predict(X_test_processed)
+mae_lgbm_minutes = mean_absolute_error(y_test_reg, y_pred_minutes)
 r2 = r2_score(y_test_reg, y_pred_minutes)
 print("\n=== LightGBM REGRESSION (Stretch) ===")
-print("MAE (minutes):", mae_minutes)
+print("MAE (minutes) - LGBM:", mae_lgbm_minutes)
 print("R2:", r2)
 
-# ================ SHAP EXPLAINABILITY ================
-# === SHAP for LightGBM (robust) ===
-import numpy as np
-import shap
 
-# Lấy mẫu nhỏ để vẽ nhanh
+# ============ SAVE MODELS & PREPROCESSOR ============
+from joblib import dump
+model_dir = "/root/trunglm8/BA_midterm_capstone/models"
+os.makedirs(model_dir, exist_ok=True)
+
+# Lưu preprocessor
+dump(preprocessor, os.path.join(model_dir, "preprocessor.pkl"))
+
+# Lưu RandomForest
+dump(rf_clf_model, os.path.join(model_dir, "rf_classifier.pkl"))
+dump(rf_reg_model, os.path.join(model_dir, "rf_regressor.pkl"))
+
+# Lưu LightGBM
+dump(lgbm_clf, os.path.join(model_dir, "lgbm_classifier.pkl"))
+dump(lgbm_reg, os.path.join(model_dir, "lgbm_regressor.pkl"))
+
+# Lưu threshold RF & LGBM
+with open(os.path.join(model_dir, "thresholds.txt"), "w") as f:
+    f.write(f"rf_best_threshold_F1={float(best_thr):.4f}\n")
+    f.write(f"lgbm_best_threshold_F1={float(best_thr_f1):.4f}\n")
+    
+    
+# ================ SHAP EXPLAINABILITY ================
+import shap
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
 idx = np.random.choice(X_test_processed.shape[0], size=min(3000, X_test_processed.shape[0]), replace=False)
 X_shap = X_test_processed[idx]
-# Nếu X_shap là sparse -> chuyển sang dense
+
 try:
     import scipy.sparse as sp
     if sp.issparse(X_shap):
         X_shap = X_shap.toarray()
 except Exception:
     pass
-# Tên cột (nếu có DataFrame)
+
 feature_names = None
 try:
-    feature_names = list(getattr(X_train, "columns", []))  # ưu tiên tên cột gốc
-    if not feature_names:  # fallback sang cột sau ColumnTransformer nếu bạn có giữ
-        feature_names = list(getattr(X_test_processed, "columns", []))
+    feature_names = list(getattr(X_train, "columns", []))
+    if not feature_names:
+        feature_names = list(getattr(X_train_processed, "columns", []))
 except Exception:
     feature_names = None
-# Lấy SHAP values trực tiếp từ LightGBM
-# shape = (n_samples, n_features + 1), cột cuối là bias
-sv_full = clf.predict(X_shap, pred_contrib=True)
-sv = sv_full[:, :-1]           # bỏ cột bias để vẽ summary
-base_value = float(sv_full[:, -1].mean())  # base value (kỳ vọng)
 
-# --- Global: summary plot ---
-shap.summary_plot(sv, X_shap, feature_names=feature_names, show=True)
+sv_full = lgbm_clf.predict(X_shap, pred_contrib=True)
+sv = sv_full[:, :-1]
+base_value = float(sv_full[:, -1].mean())
 
-# --- Local: giải thích 3 mẫu bằng force_plot (legacy) hoặc waterfall (mới) ---
+shap_dir = "/root/trunglm8/BA_midterm_capstone/outputs/shap"
+os.makedirs(shap_dir, exist_ok=True)
+
+def save_current_fig(path):
+    plt.tight_layout()
+    plt.savefig(path, dpi=200, bbox_inches="tight")
+    plt.close()
+
+shap.summary_plot(sv, X_shap, feature_names=feature_names, show=False)
+save_current_fig(os.path.join(shap_dir, "summary_lightgbm_cls.png"))
+
 try:
-    # Waterfall (API mới, đẹp hơn)
     for i in range(min(3, sv.shape[0])):
         ex = shap.Explanation(values=sv[i],
                               base_values=base_value,
                               data=X_shap[i],
                               feature_names=feature_names)
-        shap.plots.waterfall(ex, show=True)
+        shap.plots.waterfall(ex, show=False)
+        save_current_fig(os.path.join(shap_dir, f"waterfall_lightgbm_cls_{i}.png"))
 except Exception:
-    # Fallback: force_plot (legacy)
     for i in range(min(3, sv.shape[0])):
-        shap.force_plot(base_value, sv[i], X_shap[i], matplotlib=True, show=True)
+        shap.force_plot(base_value, sv[i], X_shap[i], matplotlib=True, show=False)
+        save_current_fig(os.path.join(shap_dir, f"force_lightgbm_cls_{i}.png"))
 
 
+### COST CALCULATOR & POLICY OPTIMIZATION ###
 
-
-'''
-# ================ COST CALCULATOR (what-if) ================
-MEAN_DELAY = float(y_test_reg[y_test >= 1].mean())
-MEDIAN_DELAY = float(y_test_reg[y_test >= 1].median())
-print("Mean delay (>=15m):", MEAN_DELAY, " | Median:", MEDIAN_DELAY)
-
-# --- tham số chi phí (điều chỉnh cho kịch bản của bạn) ---
-C_DELAY   = 80.0    # USD / phút trễ
-DELTA_MIN = 10.0     # giảm được trung bình 6 phút nếu can thiệp
-C_ACTION  = 100.0   # USD / lần can thiệp
-
-# --- dự đoán theo threshold đã chọn (best_thr chẳng hạn) ---
-y_pred = (y_proba >= best_thr_f1).astype(int)
-
-# --- mặt nạ 4 ô của confusion matrix ---
-TP_mask = (y_test == 1) & (y_pred == 1)
-FP_mask = (y_test == 0) & (y_pred == 1)
-FN_mask = (y_test == 1) & (y_pred == 0)
-TN_mask = (y_test == 0) & (y_pred == 0)
-
-# baseline: nếu KHÔNG can thiệp (mọi chuyến trễ trả đủ chi phí phút trễ)
-baseline_cost = (y_test_reg[y_test == 1] * C_DELAY).sum()
-
-# new cost khi ÁP DỤNG mô hình
-# TP: giảm phút trễ, nhưng không âm; cộng chi phí action
-tp_minutes_after = np.maximum(0.0, y_test_reg[TP_mask] - DELTA_MIN)
-cost_tp = (tp_minutes_after * C_DELAY).sum() + C_ACTION * TP_mask.sum()
-
-# FP: không trễ nhưng vẫn làm hành động
-cost_fp = C_ACTION * FP_mask.sum()
-
-# FN: bỏ sót trễ, trả nguyên phút trễ thật
-cost_fn = (y_test_reg[FN_mask] * C_DELAY).sum()
-
-# TN: 0
-cost_tn = 0.0
-
-new_cost   = cost_tp + cost_fp + cost_fn + cost_tn
-savings    = baseline_cost - new_cost
-n_flights  = len(y_test)
-rate_apply = (TP_mask.sum() + FP_mask.sum()) / n_flights
-
-print("\n[COST from CM + true minutes]")
-print(f"TP={TP_mask.sum()}, FP={FP_mask.sum()}, FN={FN_mask.sum()}, TN={TN_mask.sum()}")
-print(f"Baseline cost: {baseline_cost:,.0f} USD")
-print(f"New cost:      {new_cost:,.0f} USD")
-print(f"Total savings: {savings:,.0f} USD")
-print(f"Savings/flight: {savings / n_flights:,.2f} USD")
-print(f"Intervention rate: {rate_apply:.2%}")
-'''
-
-
-###COST CALCULATOR ###
-import numpy as np
-
-# ---- params (chỉnh theo kịch bản) ----
+# ================== 1. THAM SỐ COST MODEL (GIỮ CỐ ĐỊNH) ==================
 MCT = 45
 r_misconn = 0.15
 C_rebook, C_hotel, C_voucher = 120.0, 80.0, 20.0
@@ -508,52 +466,181 @@ T_free, C_gate_per_min = 10.0, 10.0
 N_pax = 150
 C_30, C_60 = 3.0, 8.0  # goodwill/pax
 
-delay = y_test_reg.values.astype(float)  # minutes
+DELTA_MIN = 6.0    # phút trễ giảm nếu can thiệp (kịch bản cố định)
+C_action  = 100.0  # USD mỗi can thiệp
 
-# --- components ---
-misconn = (delay > MCT) * (N_pax*r_misconn*(C_rebook + C_hotel + C_voucher))
+# ================== 2. DỮ LIỆU ĐẦU VÀO ==================
+delay = y_test_reg.values.astype(float)  # delay thực tế (phút)
+p = y_proba  # xác suất trễ từ LGBM classifier
+
+# ================== 3a. COST GROUND-TRUTH (BASELINE) ==================
+misconn = (delay > MCT) * (N_pax * r_misconn * (C_rebook + C_hotel + C_voucher))
 crew    = alpha_crew * np.clip(delay - T_buffer, 0, None) * C_overtime
 rot     = beta_rot * delay * C_rot_per_min
 ground  = np.clip(delay - T_free, 0, None) * C_gate_per_min
-goodwil = np.where(delay<30, 0,
-          np.where(delay<60, N_pax*C_30, N_pax*C_60))
+goodwil = np.where(
+    delay < 30,
+    0,
+    np.where(delay < 60, N_pax * C_30, N_pax * C_60)
+)
 
 cost_total = misconn + crew + rot + ground + goodwil
-print(f"[COST/GT] Mean per-flight: ${cost_total.mean():.2f}, Total: ${cost_total.sum():,.0f}")
 
-p = y_proba  # xác suất delay từ classifier
-E_delay = y_pred_minutes  # dự đoán phút trễ từ regressor
+print(f"[BASELINE COST/GT] Mean per-flight: ${cost_total.mean():.2f}, "
+      f"Total: ${cost_total.sum():,.0f}")
 
-misconn_E = (E_delay > MCT) * (N_pax*r_misconn*(C_rebook + C_hotel + C_voucher)) * p
+# ================== 3b. EXPECTED COST (dựa trên mô hình LGBM) ==================
+E_delay = y_pred_minutes.astype(float)  # từ LGBM reg
+
+misconn_E = (E_delay > MCT) * (N_pax * r_misconn * (C_rebook + C_hotel + C_voucher)) * p
 crew_E    = alpha_crew * np.clip(E_delay - T_buffer, 0, None) * C_overtime
 rot_E     = beta_rot * E_delay * C_rot_per_min
 ground_E  = np.clip(E_delay - T_free, 0, None) * C_gate_per_min
-goodwil_E = np.where(E_delay<30, 0,
-             np.where(E_delay<60, N_pax*C_30, N_pax*C_60)) * p
+goodwil_E = np.where(
+    E_delay < 30,
+    0,
+    np.where(E_delay < 60, N_pax * C_30, N_pax * C_60)
+) * p
 
 cost_expect = misconn_E + crew_E + rot_E + ground_E + goodwil_E
-print(f"[COST/EXP] Mean per-flight: ${cost_expect.mean():.2f}, Total: ${cost_expect.sum():,.0f}")
 
-TAU = 0.35         # policy threshold
-DELTA_MIN = 6.0    # phút trễ giảm nếu can thiệp
-C_action = 100.0   # USD mỗi can thiệp
-
-apply = (p >= TAU).astype(int)
-
-# baseline = cost_total (tính theo ground-truth)
-new_delay = np.maximum(0.0, delay - DELTA_MIN*apply)
-misconn_new = (new_delay > MCT) * (N_pax*r_misconn*(C_rebook + C_hotel + C_voucher))
-crew_new    = alpha_crew * np.clip(new_delay - T_buffer, 0, None) * C_overtime
-rot_new     = beta_rot * new_delay * C_rot_per_min
-ground_new  = np.clip(new_delay - T_free, 0, None) * C_gate_per_min
-goodwil_new = np.where(new_delay<30, 0,
-                np.where(new_delay<60, N_pax*C_30, N_pax*C_60))
-
-new_cost = misconn_new + crew_new + rot_new + ground_new + goodwil_new + C_action*apply
-savings = cost_total - new_cost
-
-print(f"[POLICY] Apply rate: {apply.mean():.2%}")
-print(f"[POLICY] Total savings: ${savings.sum():,.0f} | Per-flight: ${savings.mean():.2f}")
+print(f"[COST/EXP] Mean per-flight: ${cost_expect.mean():.2f}, "
+      f"Total: ${cost_expect.sum():,.0f}")
 
 
+# ================== 4. HÀM TÍNH COST SAU CAN THIỆP VỚI 1 TAU ==================
+def evaluate_policy_for_tau(tau_value: float):
+    apply = (p >= tau_value).astype(int)
 
+    new_delay = np.maximum(0.0, delay - DELTA_MIN * apply)
+
+    misconn_new = (new_delay > MCT) * (N_pax * r_misconn * (C_rebook + C_hotel + C_voucher))
+    crew_new    = alpha_crew * np.clip(new_delay - T_buffer, 0, None) * C_overtime
+    rot_new     = beta_rot * new_delay * C_rot_per_min
+    ground_new  = np.clip(new_delay - T_free, 0, None) * C_gate_per_min
+    goodwil_new = np.where(
+        new_delay < 30,
+        0,
+        np.where(new_delay < 60, N_pax * C_30, N_pax * C_60)
+    )
+
+    new_cost = misconn_new + crew_new + rot_new + ground_new + goodwil_new + C_action * apply
+    savings  = cost_total - new_cost
+
+    result = {
+        "TAU": tau_value,
+        "apply_rate": apply.mean(),
+        "total_cost": new_cost.sum(),
+        "mean_cost_per_flight": new_cost.mean(),
+        "total_savings": savings.sum(),
+        "mean_savings_per_flight": savings.mean(),
+    }
+    return result
+
+# ================== 5. GRID-SEARCH TỐI ƯU TAU ==================
+taus = np.arange(0.05, 0.96, 0.05)
+policy_results = []
+
+for tau in taus:
+    res = evaluate_policy_for_tau(tau)
+    policy_results.append(res)
+    print(f"[TAU={tau:.2f}] Apply rate={res['apply_rate']:.2%} | "
+          f"Mean savings/flight=${res['mean_savings_per_flight']:.2f}")
+
+df_res = pd.DataFrame(policy_results)
+
+best_by_savings = df_res.sort_values("total_savings", ascending=False).iloc[0]
+best_TAU = float(best_by_savings["TAU"])
+
+print("\n========== BEST POLICY (MAX TOTAL SAVINGS) ==========")
+print(best_by_savings)
+
+
+# ============ SAVE METRICS TO JSON ============
+import json
+from pathlib import Path
+
+out_dir = Path("/root/trunglm8/BA_midterm_capstone/outputs")
+out_dir.mkdir(parents=True, exist_ok=True)
+metrics_path = out_dir / "metrics.json"
+
+def to_py(x):
+    if isinstance(x, (np.integer, np.floating)):
+        return x.item()
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    return x
+
+results_dict = {
+    "random_forest": {
+        "classification": {
+            "threshold_scan": rf_scan_df.to_dict(orient="records"),
+            "best_by_F1": {
+                "threshold": to_py(best_thr),
+                "recall": to_py(best_rec),
+                "precision": to_py(best_pre),
+                "f1": to_py(best_f1),
+                "confusion_matrix": rf_cm.tolist()
+            }
+        },
+        "regression": {
+            "MAE_minutes": to_py(mae_rf_minutes)
+        }
+    },
+    "lightgbm": {
+        "classification": {
+            "AUC": to_py(roc_auc_score(y_test, y_proba)),
+            "threshold_scan": scan_df.to_dict(orient="records"),
+            "best_by_F1": {
+                "threshold": to_py(best_thr_f1),
+                "recall": to_py(best_f1_row['recall']),
+                "precision": to_py(best_f1_row['precision']),
+                "f1": to_py(best_f1_row['f1']),
+                "accuracy": to_py(best_f1_row['accuracy']),
+                "confusion_matrix": lgbm_cm.tolist()
+            },
+            "best_by_Recall_ref": {
+                "threshold": to_py(best_thr_rec),
+                "recall": to_py(best_rec_row['recall']),
+                "precision": to_py(best_rec_row['precision']),
+                "f1": to_py(best_rec_row['f1']),
+                "accuracy": to_py(best_rec_row['accuracy'])
+            }
+        },
+        "regression": {
+            "MAE_minutes": to_py(mae_lgbm_minutes),
+            "R2": to_py(r2)
+        }
+    },
+    "cost": {
+        "ground_truth": {
+            "mean_per_flight": to_py(cost_total.mean()),
+            "total": to_py(cost_total.sum())
+        },
+        "expected": {
+            "mean_per_flight": to_py(cost_expect.mean()),
+            "total": to_py(cost_expect.sum())
+        },
+        "policy": {
+            "apply_rate": to_py(best_by_savings["apply_rate"]),
+            "total_cost": to_py(best_by_savings["total_cost"]),
+            "mean_cost_per_flight": to_py(best_by_savings["mean_cost_per_flight"]),
+            "total_savings": to_py(best_by_savings["total_savings"]),
+            "mean_savings_per_flight": to_py(best_by_savings["mean_savings_per_flight"]),
+            "params": {
+                "TAU": to_py(best_TAU),
+                "DELTA_MIN": to_py(DELTA_MIN),
+                "C_action": to_py(C_action)
+            }
+        }
+    },
+    "artifacts": {
+        "models_dir": str(model_dir),
+        "shap_dir": str(shap_dir),
+        "shap_images": sorted([p.name for p in Path(shap_dir).glob("*.png")])
+    }
+}
+
+with open(metrics_path, "w") as f:
+    json.dump(results_dict, f, indent=2)
+print(f"[i] Saved metrics JSON -> {metrics_path}")
